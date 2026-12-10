@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Compass JP - 日本自然景點搜尋</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="inputcheck.css">
+</head>
+
+<body>
+
+    <header class="masthead">
+        <div class="brand">
+            <svg class="compass" id="compass" viewBox="0 0 64 64" aria-hidden="true">
+                <circle cx="32" cy="32" r="29" class="compass-ring"/>
+                <g class="compass-needle" id="needle">
+                    <polygon points="32,8 38,32 26,32" class="needle-north"/>
+                    <polygon points="32,56 38,32 26,32" class="needle-south"/>
+                </g>
+                <circle cx="32" cy="32" r="3" class="compass-pin"/>
+            </svg>
+            <h1 class="logo">Compass JP</h1>
+        </div>
+        <p class="tagline">找日本的自然景點，結果依你真正想看的內容重新排序。</p>
+    </header>
+
+    <main class="page">
+
+        <form id="searchForm" class="search-box" role="search">
+            <label class="visually-hidden" for="searchInput">搜尋關鍵字</label>
+            <input type="search" id="searchInput" placeholder="例如：北海道 花海" autocomplete="off" autofocus>
+            <button type="submit" id="searchButton">搜尋</button>
+        </form>
+
+        <div class="examples">
+            <span>試試看：</span>
+            <button type="button" class="example" data-q="北海道 花海">北海道 花海</button>
+            <button type="button" class="example" data-q="花海">花海</button>
+            <button type="button" class="example" data-q="富士山">富士山</button>
+            <button type="button" class="example" data-q="登山步道">登山步道</button>
+        </div>
+
+        <p id="status" role="status" aria-live="polite"></p>
+
+        <section id="toolbar" class="toolbar" hidden>
+            <div class="views" role="tablist" aria-label="檢視方式">
+                <button type="button" role="tab" class="view-tab active" data-view="ranked" aria-selected="true">Compass JP 排名</button>
+                <button type="button" role="tab" class="view-tab" data-view="original" aria-selected="false">原始搜尋順序</button>
+                <button type="button" role="tab" class="view-tab" data-view="compare" aria-selected="false">並排比較</button>
+            </div>
+            <div class="filters" id="filters" aria-label="依相關性層級篩選"></div>
+        </section>
+
+        <section id="results" class="results"></section>
+
+        <section class="legend" aria-labelledby="legendTitle">
+            <h2 id="legendTitle">排名怎麼決定</h2>
+            <p class="legend-intro">
+                系統會讀取每個網頁的標題、摘要與內文，計算你的關鍵字與「日本」「自然旅遊」主題的符合程度，
+                並對其他國家或其他類型的內容（相機、博物館等）扣分，再分成四個層級。
+            </p>
+            <dl class="tiers">
+                <div class="tier-row t1"><dt>Tier 1</dt><dd>完全符合：日本、自然旅遊主題，且包含你的所有關鍵字</dd></div>
+                <div class="tier-row t2"><dt>Tier 2</dt><dd>高度相關：確定是日本，且與自然旅遊或你的關鍵字有關</dd></div>
+                <div class="tier-row t3"><dt>Tier 3</dt><dd>部分相關：有一些符合，但缺少日本或主題的明確證據</dd></div>
+                <div class="tier-row t4"><dt>Tier 4</dt><dd>不相關：主題不符，或明顯屬於其他國家／其他類型的內容</dd></div>
+            </dl>
+        </section>
+
+    </main>
+
+    <footer class="footer">搜尋資料來源：Tavily Search API　·　資料結構期末專題 第 10 組</footer>
+
+    <script src="inputcheck.js"></script>
+    <script src="script.js"></script>
+
+</body>
+
+</html>
