@@ -1,5 +1,6 @@
 package com.example.boogle.ranking;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -15,10 +16,11 @@ import com.example.boogle.ranking.KeywordDictionary.Term;
 
 /**
  * 負責分析每個網頁與搜尋詞的相關程度：
- *   1. 找出命中的關鍵字（使用者搜尋詞 + 固定背景關鍵字 + 扣分關鍵字）
- *   2. 以「權重 × 出現次數」計算分數
- *   3. 依規則分成 Tier 1 ~ Tier 4
- *   4. 先依 Tier、再依分數排序
+ *   1. 找出命中的關鍵字（使用者搜尋詞 + 日本地名 + 核心自然證據 + 輔助旅遊 + 官方權威 + 扣分詞）
+ *   2. 主客體消歧：避免台灣旅遊部落格介紹日本景點時被「台灣」誤扣分
+ *   3. OFF_TOPIC 僅檢視標題與摘要，避免旅遊網站內文側欄的「機票／歷史／免稅店」誤殺自然攻略
+ *   4. 百科／問答／電商網站降權且不得進入 Tier 1
+ *   5. 以「權重 × 出現次數」計算分數並分 Tier 1 ~ Tier 4，支援子網頁加權後重新排序
  */
 public class Ranker {
 
@@ -35,15 +37,17 @@ public class Ranker {
      * 只在內文零星出現一兩次（例如 YouTube 側邊欄的推薦影片），不算證據。
      */
     private static final int JAPAN_BODY_MIN = 6;
-    private static final int THEME_BODY_MIN = 4;
-    /** 影音平台的輕微扣分（次數 × 權重 = -4，不會單獨達到明顯離題）。 */
-    private static final int VIDEO_COUNT = 2;
-    private static final double VIDEO_WEIGHT = -2.0;
+    private static final int NATURE_BODY_MIN = 5;
+    private static final int TOURISM_BODY_MIN = 4;
+    /** 影音與非景點導覽網站（百科／問答／電商）的輕微扣分（次數 × 權重 = -4）。 */
+    private static final int SITE_PENALTY_COUNT = 2;
+    private static final double SITE_PENALTY_WEIGHT = -2.0;
 
     /** 每個分類的總分上限（QUERY 不設上限）。 */
     private static final Map<KeywordCategory, Double> CATEGORY_CAP = new EnumMap<>(Map.of(
             KeywordCategory.JAPAN, 15.0,
-            KeywordCategory.THEME, 12.0,
+            KeywordCategory.THEME, 14.0,
+            KeywordCategory.AUTHORITY, 4.0,
             KeywordCategory.NEGATIVE, -12.0));
 
     /** 對一組搜尋結果評分並排序，回傳排序後的新 List。 */
@@ -55,6 +59,25 @@ public class Ranker {
             analyze(node, tokens, queryLower);
         }
 
+        return sortAndAssignRanks(nodes);
+    }
+
+    /** 對單一父節點底下的所有子節點（含多層）進行評分，供 Tree.computeSubpageScores() 累加使用。 */
+    public void analyzeChildren(Node root, String query) {
+        List<String> tokens = tokenize(query);
+        String queryLower = query == null ? "" : query.toLowerCase(Locale.ROOT);
+        analyzeChildrenRecursive(root, tokens, queryLower);
+    }
+
+    private void analyzeChildrenRecursive(Node parent, List<String> tokens, String queryLower) {
+        for (Node child : parent.getChildren()) {
+            analyze(child, tokens, queryLower);
+            analyzeChildrenRecursive(child, tokens, queryLower);
+        }
+    }
+
+    /** 依 Tier → 總分 → 原始名次排序，並重新編號 rank（從 1 開始）。 */
+    public List<Node> sortAndAssignRanks(List<Node> nodes) {
         List<Node> sorted = new ArrayList<>(nodes);
         sorted.sort(Comparator
                 .comparing((Node n) -> n.getTier().getLevel())
@@ -67,11 +90,12 @@ public class Ranker {
         return sorted;
     }
 
-    /** 分析單一網頁：建立 Keyword 清單、計算分數、決定 Tier。 */
+    /** 分析單一網頁：建立 Keyword 清單、計算自身分數、決定 Tier。 */
     private void analyze(Node node, List<String> tokens, String queryLower) {
         String title = lower(node.getTitle());
         String snippet = lower(node.getSnippet());
         String body = lower(node.getContent());
+        String header = title + " " + snippet;
 
         List<Keyword> keywords = new ArrayList<>();
         int matchedQueryTokens = 0;
@@ -88,34 +112,82 @@ public class Ranker {
             }
         }
 
-        // 2. 固定背景關鍵字與扣分關鍵字
-        addDictionaryKeywords(keywords, KeywordDictionary.JAPAN, queryLower, title, snippet, body);
-        addDictionaryKeywords(keywords, KeywordDictionary.THEME, queryLower, title, snippet, body);
-        addDictionaryKeywords(keywords, KeywordDictionary.OTHER_PLACES, queryLower, title, snippet, body);
-        addDictionaryKeywords(keywords, KeywordDictionary.OFF_TOPIC, queryLower, title, snippet, body);
+        // 先判斷標題／摘要是否已明確指向日本，供後續「其他國家」主客體消歧使用
+        boolean japanInHeader = hasStrongEvidence(KeywordDictionary.JAPAN, header, "", Integer.MAX_VALUE);
+        boolean exemptedOffTopic = hasExemptedOffTopicQuery(queryLower);
 
-        // 3. 影音平台輕微扣分
-        if (isVideoSite(node.getUrl())) {
-            keywords.add(new Keyword("影音平台", KeywordCategory.NEGATIVE, VIDEO_WEIGHT, VIDEO_COUNT));
+        // 2. 固定背景關鍵字（日本、核心自然景觀、輔助旅遊）
+        addDictionaryKeywords(keywords, KeywordDictionary.JAPAN, queryLower, title, snippet, body, false, false);
+        addDictionaryKeywords(keywords, KeywordDictionary.NATURE, queryLower, title, snippet, body, false, false);
+        addDictionaryKeywords(keywords, KeywordDictionary.TOURISM, queryLower, title, snippet, body, false, false);
+
+        // 3. 扣分關鍵字：
+        //    - OTHER_PLACES：有主客體消歧，避免台灣部落格寫日本攻略被誤扣
+        //    - OFF_TOPIC：只檢視標題與摘要（headerOnly = true），避免 20,000 字內文側欄的「機票／歷史／免稅店」誤殺自然景點攻略
+        addDictionaryKeywords(keywords, KeywordDictionary.OTHER_PLACES, queryLower, title, snippet, body, japanInHeader, false);
+        addDictionaryKeywords(keywords, KeywordDictionary.OFF_TOPIC, queryLower, title, snippet, body, false, true);
+
+        // 4. 官方旅遊／政府自然網站權威度加分
+        boolean official = isAuthoritySite(node.getUrl());
+        node.setOfficial(official);
+        if (official) {
+            keywords.add(new Keyword("官方網站", KeywordCategory.AUTHORITY, KeywordDictionary.AUTHORITY_WEIGHT, 1));
+        }
+
+        // 5. 影音平台或百科／問答／電商平台降權
+        boolean nonGuideSite = isNonGuideSite(node.getUrl());
+        if (nonGuideSite) {
+            keywords.add(new Keyword("百科/非導覽站", KeywordCategory.NEGATIVE, SITE_PENALTY_WEIGHT, SITE_PENALTY_COUNT));
+        } else if (isVideoSite(node.getUrl())) {
+            keywords.add(new Keyword("影音平台", KeywordCategory.NEGATIVE, SITE_PENALTY_WEIGHT, SITE_PENALTY_COUNT));
         }
 
         node.setKeywords(keywords);
 
-        // 4. 判斷「明確證據」：標題／摘要有出現，或內文出現夠多次
-        String header = title + " " + snippet;
+        // 6. 判斷「明確證據」：區分核心自然證據（NATURE）與輔助旅遊證據（TOURISM）
+        boolean hasNature = hasStrongEvidence(KeywordDictionary.NATURE, header, body, NATURE_BODY_MIN);
+        boolean hasTourism = hasStrongEvidence(KeywordDictionary.TOURISM, header, body, TOURISM_BODY_MIN);
+        boolean themeForTier1 = hasNature || (exemptedOffTopic && hasTourism);
+
         Evidence evidence = new Evidence(
                 hasStrongEvidence(KeywordDictionary.JAPAN, header, body, JAPAN_BODY_MIN),
-                hasStrongEvidence(KeywordDictionary.JAPAN, header, "", Integer.MAX_VALUE),
-                hasStrongEvidence(KeywordDictionary.THEME, header, body, THEME_BODY_MIN),
-                queryInHeader(tokens, header));
+                japanInHeader,
+                themeForTier1,
+                hasTourism,
+                queryInHeader(tokens, header),
+                nonGuideSite);
 
         double coverage = tokens.isEmpty() ? 0 : (double) matchedQueryTokens / tokens.size();
-        node.setScore(round1(calculateScore(keywords)));
+        double ownScore = round1(calculateScore(keywords));
+        node.setOwnScore(ownScore);
+        node.setScore(round1(ownScore + node.getSubpageScore()));
         node.setTier(classifyTier(keywords, coverage, node.getScore(), evidence));
     }
 
     /** 各項「是否有明確證據」的結果。 */
-    public record Evidence(boolean japan, boolean japanInHeader, boolean theme, boolean queryInHeader) {
+    public record Evidence(
+            boolean japan,
+            boolean japanInHeader,
+            boolean nature,
+            boolean tourism,
+            boolean queryInHeader,
+            boolean nonGuideSite) {
+        /** 相容舊版 4 參數建構子（供單元測試使用）。 */
+        public Evidence(boolean japan, boolean japanInHeader, boolean theme, boolean queryInHeader) {
+            this(japan, japanInHeader, theme, theme, queryInHeader, false);
+        }
+    }
+
+    private boolean hasExemptedOffTopicQuery(String queryLower) {
+        if (queryLower == null || queryLower.isBlank()) {
+            return false;
+        }
+        for (Term term : KeywordDictionary.OFF_TOPIC) {
+            if (queryMentions(queryLower, term)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasStrongEvidence(List<Term> terms, String header, String body, int bodyMin) {
@@ -125,7 +197,9 @@ public class Ranker {
                 if (header.contains(variant)) {
                     return true;
                 }
-                bodyTotal += occurrences(body, variant);
+                if (!body.isEmpty() && bodyMin < Integer.MAX_VALUE) {
+                    bodyTotal += occurrences(body, variant);
+                }
             }
         }
         return bodyTotal >= bodyMin;
@@ -145,6 +219,36 @@ public class Ranker {
         return false;
     }
 
+    public boolean isAuthoritySite(String url) {
+        String host = extractHost(url);
+        if (host.isEmpty()) {
+            return false;
+        }
+        for (String domain : KeywordDictionary.AUTHORITY_HOSTS) {
+            if (domain.startsWith(".")) {
+                if (host.endsWith(domain)) {
+                    return true;
+                }
+            } else if (host.equals(domain) || host.endsWith("." + domain)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean isNonGuideSite(String url) {
+        String host = extractHost(url);
+        if (host.isEmpty()) {
+            return false;
+        }
+        for (String domain : KeywordDictionary.NON_GUIDE_HOSTS) {
+            if (host.equals(domain) || host.endsWith("." + domain)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean isVideoSite(String url) {
         if (url == null) {
             return false;
@@ -158,18 +262,53 @@ public class Ranker {
         return false;
     }
 
+    private String extractHost(String url) {
+        if (url == null || url.isBlank()) {
+            return "";
+        }
+        try {
+            String host = URI.create(url.trim()).getHost();
+            return host == null ? "" : host.toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+    }
+
     private void addDictionaryKeywords(List<Keyword> out, List<Term> terms, String queryLower,
-                                       String title, String snippet, String body) {
+                                       String title, String snippet, String body,
+                                       boolean relaxOtherPlace, boolean headerOnly) {
         for (Term term : terms) {
             // 使用者自己就是要搜這個詞（例如搜「滑雪場」），就不扣分
             if (term.category() == KeywordCategory.NEGATIVE && queryMentions(queryLower, term)) {
                 continue;
             }
-            int count = effectiveCount(term.variants(), title, snippet, body);
+            // 主客體消歧：若標題或摘要已明確講日本，且其他國家詞（例如「台灣」）
+            // 並未作為主標地名出現（僅出現在摘要／內文，或僅為「台灣旅客／從台灣出發」等讀者語境），就不誤扣分
+            if (relaxOtherPlace && !isPrimaryPlaceInTitle(title, term)) {
+                continue;
+            }
+            int count = effectiveCount(term.variants(), title, snippet, headerOnly ? "" : body);
             if (count > 0) {
                 out.add(new Keyword(term.name(), term.category(), term.weight(), count));
             }
         }
+    }
+
+    /**
+     * 判斷某個其他國家詞條是否真的作為「主標地名」出現在標題中。
+     * 先去掉「台灣旅客 / 從台灣 / 台灣直飛」等出發地語境，再檢查標題是否仍命中該國家詞。
+     */
+    private boolean isPrimaryPlaceInTitle(String title, Term term) {
+        String cleanedTitle = title;
+        for (String phrase : KeywordDictionary.TRAVELER_ORIGIN_PHRASES) {
+            cleanedTitle = cleanedTitle.replace(phrase.toLowerCase(Locale.ROOT), " ");
+        }
+        for (String variant : term.variants()) {
+            if (cleanedTitle.contains(variant)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean queryMentions(String queryLower, Term term) {
@@ -181,7 +320,7 @@ public class Ranker {
         return false;
     }
 
-    /** 總分 = 各分類分數相加（JAPAN、THEME、NEGATIVE 有上限）。 */
+    /** 總分 = 各分類分數相加（JAPAN、THEME、AUTHORITY、NEGATIVE 有上限）。 */
     public double calculateScore(List<Keyword> keywords) {
         Map<KeywordCategory, Double> sums = new EnumMap<>(KeywordCategory.class);
         for (Keyword k : keywords) {
@@ -200,10 +339,11 @@ public class Ranker {
     }
 
     /**
-     * Tier 分類規則（「明確證據」= 標題或摘要有出現，或內文出現夠多次）：
-     *   明顯離題（扣分過多）→ 標題或摘要有日本證據最多 Tier 3，否則 Tier 4
-     *   符合全部搜尋詞 + 搜尋詞出現在標題／摘要 + 明確日本證據 + 明確自然旅遊證據 → Tier 1
-     *   明確日本證據 + （明確自然旅遊證據或有符合搜尋詞）                       → Tier 2
+     * Tier 分類規則：
+     *   明顯離題（扣分過多）→ 同時具備標題／摘要日本證據且具備自然證據才留 Tier 3，否則 Tier 4
+     *   百科／問答／電商平台 → 最多 Tier 3（若無日本證據則 Tier 4），避免擠掉自然景點攻略
+     *   符合全部搜尋詞 + 搜尋詞出現在標題／摘要 + 明確日本證據 + 核心自然證據 → Tier 1
+     *   明確日本證據 + （自然／旅遊證據或符合搜尋詞）                           → Tier 2
      *   其他分數為正                                                          → Tier 3
      *   其餘                                                                  → Tier 4
      */
@@ -216,13 +356,16 @@ public class Ranker {
         }
 
         if (penalty >= HEAVY_PENALTY) {
-            // 明顯離題時，只有「標題或摘要」就看得出是日本，才保留在 Tier 3
-            return evidence.japanInHeader() ? Tier.TIER_3 : Tier.TIER_4;
+            // 明顯離題時，必須同時在標題／摘要看得出是日本、且具備核心自然證據，才勉強保留在 Tier 3
+            return (evidence.japanInHeader() && evidence.nature()) ? Tier.TIER_3 : Tier.TIER_4;
         }
-        if (queryCoverage >= 1.0 && evidence.queryInHeader() && evidence.japan() && evidence.theme()) {
+        if (evidence.nonGuideSite()) {
+            return (evidence.japanInHeader() && score > 0) ? Tier.TIER_3 : Tier.TIER_4;
+        }
+        if (queryCoverage >= 1.0 && evidence.queryInHeader() && evidence.japan() && evidence.nature()) {
             return Tier.TIER_1;
         }
-        if (evidence.japan() && (evidence.theme() || queryCoverage > 0)) {
+        if (evidence.japan() && (evidence.nature() || evidence.tourism() || queryCoverage > 0)) {
             return Tier.TIER_2;
         }
         if (score > 0) {
@@ -255,7 +398,9 @@ public class Ranker {
         for (String v : variants) {
             t += occurrences(title, v);
             s += occurrences(snippet, v);
-            b += occurrences(body, v);
+            if (!body.isEmpty()) {
+                b += occurrences(body, v);
+            }
         }
         int effective = t * TITLE_MULTIPLIER + s * SNIPPET_MULTIPLIER + Math.min(b, BODY_CAP);
         return Math.min(effective, COUNT_CAP);

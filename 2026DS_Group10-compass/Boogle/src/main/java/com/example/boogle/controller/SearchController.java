@@ -22,6 +22,7 @@ import com.example.boogle.command.SearchKeywordCommand;
 import com.example.boogle.model.Keyword;
 import com.example.boogle.model.Node;
 import com.example.boogle.model.Tier;
+import com.example.boogle.ranking.LcsSuggester;
 
 @RestController
 @RequestMapping("/api")
@@ -31,6 +32,7 @@ public class SearchController {
     private static final int SNIPPET_MAX = 280;
 
     private final Facade facade;
+    private final LcsSuggester lcsSuggester = new LcsSuggester();
 
     /** 是否在 Compass JP 排名中隱藏沒有日本證據的結果（Tier 4）。 */
     @Value("${compass.japanOnly:true}")
@@ -42,8 +44,9 @@ public class SearchController {
 
     /**
      * GET /api/search?query=登山步道
-     * results  ：Compass JP 重新排名後的結果
-     * original ：原始搜尋（只用使用者輸入的原詞）的順序，供前端對照
+     * results     ：Compass JP 重新排名後的結果（含官方權威與 WebTree 子網頁加權）
+     * original    ：原始搜尋（只用使用者輸入的原詞）的順序，供前端對照
+     * suggestions ：HW10 LCS 演算法算出的相關／相似日本自然景點推薦詞
      */
     @GetMapping("/search")
     public ResponseEntity<Map<String, Object>> search(@RequestParam String query) {
@@ -75,6 +78,8 @@ public class SearchController {
                 }
             }
 
+            List<String> suggestions = lcsSuggester.suggest(q, 4);
+
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("success", true);
             body.put("query", q);
@@ -82,6 +87,7 @@ public class SearchController {
             body.put("originalTotal", original.size());
             body.put("newCount", newCount);
             body.put("elapsedMs", System.currentTimeMillis() - start);
+            body.put("suggestions", suggestions);
             body.put("results", toJsonList(shown));
             body.put("original", toJsonList(original));
             return ResponseEntity.ok(body);
@@ -142,6 +148,9 @@ public class SearchController {
         m.put("tier", node.getTier().getLevel());
         m.put("tierLabel", node.getTier().getLabel());
         m.put("score", node.getScore());
+        m.put("ownScore", node.getOwnScore());
+        m.put("subpageScore", node.getSubpageScore());
+        m.put("official", node.isOfficial());
         m.put("title", node.getTitle());
         m.put("url", node.getUrl());
         m.put("snippet", truncate(node.getSnippet()));
@@ -156,6 +165,17 @@ public class SearchController {
             keywords.add(km);
         }
         m.put("keywords", keywords);
+
+        List<Map<String, Object>> subpages = new ArrayList<>();
+        for (Node child : node.getChildren()) {
+            Map<String, Object> cm = new LinkedHashMap<>();
+            cm.put("title", child.getTitle());
+            cm.put("url", child.getUrl());
+            cm.put("score", child.getScore());
+            subpages.add(cm);
+        }
+        m.put("subpageCount", subpages.size());
+        m.put("subpages", subpages);
         return m;
     }
 
@@ -167,6 +187,7 @@ public class SearchController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("success", false);
         body.put("message", message);
+        body.put("suggestions", List.of());
         body.put("results", List.of());
         body.put("original", List.of());
         return ResponseEntity.status(status).body(body);

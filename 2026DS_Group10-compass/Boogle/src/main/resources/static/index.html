@@ -40,13 +40,17 @@
 
         <div class="examples">
             <span>試試看：</span>
-            <button type="button" class="example" data-q="北海道 花海">北海道 花海</button>
+            <button type="button" class="example" data-q="北海道">北海道</button>
+            <button type="button" class="example" data-q="東京">東京</button>
             <button type="button" class="example" data-q="花海">花海</button>
-            <button type="button" class="example" data-q="富士山">富士山</button>
-            <button type="button" class="example" data-q="登山步道">登山步道</button>
+            <button type="button" class="example" data-q="海">海</button>
+            <button type="button" class="example" data-q="爬山">爬山</button>
+            <button type="button" class="example" data-q="富士">富士</button>
+            <button type="button" class="example" data-q="Mount Fuji">Mount Fuji</button>
         </div>
 
         <p id="status" role="status" aria-live="polite"></p>
+        <div id="suggestions" class="suggestions" hidden></div>
 
         <section id="toolbar" class="toolbar" hidden>
             <div class="views" role="tablist" aria-label="檢視方式">
@@ -62,8 +66,8 @@
         <section class="legend" aria-labelledby="legendTitle">
             <h2 id="legendTitle">排名怎麼決定</h2>
             <p class="legend-intro">
-                系統會讀取每個網頁的標題、摘要與內文，計算你的關鍵字與「日本」「自然旅遊」主題的符合程度，
-                並對其他國家或其他類型的內容（相機、博物館等）扣分，再分成四個層級。
+                系統會並行執行雙重搜尋並讀取每個網頁的標題、摘要與內文，計算關鍵字與「日本」「自然旅遊」主題的符合程度，
+                結合日本官方觀光網站權威加分、WebTree 子網頁後序走訪加權，並對其他國家（同時避免誤扣台灣出發的日本攻略）或其他類型內容扣分，最後分成四個層級。
             </p>
             <dl class="tiers">
                 <div class="tier-row t1"><dt>Tier 1</dt><dd>完全符合：日本、自然旅遊主題，且包含你的所有關鍵字</dd></div>

@@ -8,6 +8,8 @@ public enum KeywordCategory {
     JAPAN,
     /** 固定背景關鍵字：自然旅遊相關（自然景觀、旅遊景點、National Park…） */
     THEME,
+    /** 權威度加分：日本官方觀光或政府自然公園網域（.go.jp、japan.travel 等） */
+    AUTHORITY,
     /** 扣分關鍵字：其他國家或其他類型內容（台灣、法國、相機、博物館…） */
     NEGATIVE
 }

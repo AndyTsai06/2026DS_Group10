@@ -3,6 +3,7 @@ const form = document.getElementById("searchForm");
 const searchInput = document.getElementById("searchInput");
 const searchButton = document.getElementById("searchButton");
 const statusText = document.getElementById("status");
+const suggestionsBox = document.getElementById("suggestions");
 const toolbar = document.getElementById("toolbar");
 const filtersBox = document.getElementById("filters");
 const resultsContainer = document.getElementById("results");
@@ -14,7 +15,7 @@ let originalList = [];   // 原始搜尋（只用你輸入的原詞）的順序
 let currentView = "ranked";   // ranked | original | compare
 let tierFilter = null;   // null 代表全部，否則 1~4
 
-const CATEGORY_LABEL = { query: "", japan: "", theme: "", negative: "扣分：" };
+const CATEGORY_LABEL = { query: "", japan: "", theme: "", authority: "🏛 ", negative: "扣分：" };
 
 
 // ===== 小工具 =====
@@ -66,11 +67,33 @@ function compassText(r) {
 function createChips(keywords) {
     const chips = el("div", "chips");
     keywords.slice(0, 8).forEach(k => {
-        chips.appendChild(
-            el("span", "chip " + k.category, CATEGORY_LABEL[k.category] + k.name + " ×" + k.count)
-        );
+        const prefix = CATEGORY_LABEL[k.category] || "";
+        const label = k.category === "authority"
+            ? prefix + k.name
+            : prefix + k.name + " ×" + k.count;
+        chips.appendChild(el("span", "chip " + k.category, label));
     });
     return chips;
+}
+
+function createSubpagesBox(r) {
+    const details = el("details", "subpages-box");
+    const summaryText = "🌳 WebTree 子網頁分析（已爬 " + r.subpageCount + " 頁，加權 +" + r.subpageScore + " 分）";
+    details.appendChild(el("summary", "", summaryText));
+
+    const ul = el("ul", "subpage-list");
+    r.subpages.forEach(sp => {
+        const li = el("li");
+        const a = el("a", "", sp.title || sp.url);
+        a.href = sp.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        li.appendChild(a);
+        li.appendChild(el("span", "subpage-score", "（子頁得分 " + sp.score + "）"));
+        ul.appendChild(li);
+    });
+    details.appendChild(ul);
+    return details;
 }
 
 function createCard(r, displayRank, mode) {
@@ -81,7 +104,13 @@ function createCard(r, displayRank, mode) {
 
     const head = el("div", "card-head");
     head.appendChild(el("span", "badge t" + r.tier, r.tierLabel));
-    head.appendChild(el("span", "score", "分數 " + r.score));
+    if (r.official) {
+        head.appendChild(el("span", "badge official", "🏛 官方網站"));
+    }
+    const scoreLabel = r.subpageScore > 0
+        ? "分數 " + r.score + "（本頁 " + r.ownScore + " + 子網頁 " + r.subpageScore + "）"
+        : "分數 " + r.score;
+    head.appendChild(el("span", "score", scoreLabel));
     const m = mode === "ranked" ? moveText(r) : compassText(r);
     head.appendChild(el("span", "move " + m.cls, m.text));
     body.appendChild(head);
@@ -101,6 +130,10 @@ function createCard(r, displayRank, mode) {
         body.appendChild(createChips(r.keywords));
     }
 
+    if (r.subpageCount > 0 && r.subpages && r.subpages.length > 0) {
+        body.appendChild(createSubpagesBox(r));
+    }
+
     card.appendChild(body);
     return card;
 }
@@ -116,9 +149,10 @@ function createMini(r, displayRank, which) {
     link.rel = "noopener noreferrer";
     body.appendChild(link);
 
+    const officialTag = r.official ? "　🏛 官方" : "";
     const meta = which === "ranked"
-        ? r.tierLabel + "　" + moveText(r).text
-        : r.tierLabel + "　" + compassText(r).text;
+        ? r.tierLabel + officialTag + "　" + moveText(r).text
+        : r.tierLabel + officialTag + "　" + compassText(r).text;
     body.appendChild(el("div", "mini-meta", hostOf(r.url) + "　" + meta));
 
     li.appendChild(body);
@@ -127,6 +161,28 @@ function createMini(r, displayRank, which) {
 
 
 // ===== 畫面繪製 =====
+function renderSuggestions(suggestions) {
+    if (!suggestionsBox) return;
+    suggestionsBox.replaceChildren();
+
+    if (!suggestions || suggestions.length === 0) {
+        suggestionsBox.hidden = true;
+        return;
+    }
+
+    suggestionsBox.appendChild(el("span", "suggestions-label", "💡 相關自然景點推薦（LCS）："));
+    suggestions.forEach(item => {
+        const btn = el("button", "suggestion-btn", item);
+        btn.type = "button";
+        btn.addEventListener("click", () => {
+            searchInput.value = item;
+            searchWeb();
+        });
+        suggestionsBox.appendChild(btn);
+    });
+    suggestionsBox.hidden = false;
+}
+
 function renderFilters() {
     filtersBox.replaceChildren();
 
@@ -207,11 +263,13 @@ async function searchWeb() {
     if (query === "") {
         statusText.className = "";
         statusText.textContent = "請輸入搜尋關鍵字。";
+        renderSuggestions([]);
         return;
     }
 
     statusText.className = "";
-    statusText.textContent = "搜尋並分析網頁內容中，請稍候…";
+    statusText.textContent = "並行搜尋並分析網頁與子網頁中，請稍候…";
+    renderSuggestions([]);
     toolbar.hidden = true;
     resultsContainer.replaceChildren();
     searchButton.disabled = true;
@@ -235,15 +293,18 @@ async function searchWeb() {
         originalList = data.original || [];
         tierFilter = null;
 
+        renderSuggestions(data.suggestions || []);
+
         if (compassList.length === 0 && originalList.length === 0) {
-            statusText.textContent = "找不到「" + query + "」的相關結果，換個關鍵字試試。";
+            statusText.textContent = "找不到「" + query + "」的相關結果，換個關鍵字或點上方推薦詞試試。";
             return;
         }
 
         const top = compassList.filter(r => r.tier === 1).length;
+        const sec = data.elapsedMs !== undefined ? "，耗時 " + (data.elapsedMs / 1000).toFixed(2) + " 秒" : "";
         statusText.textContent =
             "「" + query + "」：原始搜尋 " + data.originalTotal + " 筆；Compass JP 排名 " + data.total +
-            " 筆（Tier 1 有 " + top + " 筆，其中 " + data.newCount + " 筆是原始搜尋沒有找到的）。";
+            " 筆（Tier 1 有 " + top + " 筆，其中 " + data.newCount + " 筆是原始搜尋沒有找到的" + sec + "）。";
 
         toolbar.hidden = false;
         setView(currentView);
