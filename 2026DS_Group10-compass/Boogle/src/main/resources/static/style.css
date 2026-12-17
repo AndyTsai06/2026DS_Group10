@@ -28,6 +28,33 @@ body {
     background: var(--bg);
     color: var(--ink);
     line-height: 1.65;
+    position: relative;
+    min-height: 100vh;
+}
+
+/* 固定式晨霧富士山實景背景：左側微霧保文字清晰、右側完整展現富士山 */
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+        linear-gradient(
+            to right,
+            rgba(234, 240, 238, 0.56) 0%,
+            rgba(234, 240, 238, 0.34) 48%,
+            rgba(234, 240, 238, 0.08) 76%,
+            rgba(234, 240, 238, 0.14) 100%
+        ),
+        linear-gradient(
+            to bottom,
+            rgba(234, 240, 238, 0.50) 0%,
+            rgba(234, 240, 238, 0.24) 45%,
+            rgba(234, 240, 238, 0.28) 100%
+        ),
+        url("fuji-bg.jpg") center bottom / cover no-repeat;
+    filter: saturate(0.78);
 }
 
 .visually-hidden {
@@ -491,9 +518,9 @@ body {
 
 /* ===== 說明 ===== */
 .legend {
-    margin-top: 56px;
-    padding-top: 28px;
-    border-top: 1px solid var(--line);
+    margin-top: 52px;
+    padding-top: 26px;
+    border-top: 1px solid rgba(46, 94, 78, 0.20);
 }
 
 .legend h2 {
@@ -503,8 +530,8 @@ body {
 }
 
 .legend-intro {
-    max-width: 68ch;
-    color: var(--ink-soft);
+    max-width: 60ch;
+    color: #2b3d37;
     margin-bottom: 16px;
 }
 
